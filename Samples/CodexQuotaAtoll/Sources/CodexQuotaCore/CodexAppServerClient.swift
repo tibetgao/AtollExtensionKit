@@ -30,6 +30,7 @@ public actor CodexAppServerClient {
     private var process: Process?
     private var input: FileHandle?
     private var readerTask: Task<Void, Never>?
+    private var acceptsSubagentSourceFilter = true
     private var nextRequestID = 1
     private var pending: [Int: CheckedContinuation<Data, Error>] = [:]
 
@@ -72,6 +73,7 @@ public actor CodexAppServerClient {
         try process.run()
 
         self.process = process
+        acceptsSubagentSourceFilter = true
         input = stdinPipe.fileHandleForWriting
         let output = stdoutPipe.fileHandleForReading
         readerTask = Task.detached { [weak self, weak process] in
@@ -129,10 +131,19 @@ public actor CodexAppServerClient {
         if let cursor, !cursor.isEmpty {
             params["cursor"] = cursor
         }
-        return try await request(
-            method: "thread/list",
-            params: params
-        )
+        // Without an explicit sourceKinds filter, Codex returns only interactive sources.
+        if acceptsSubagentSourceFilter {
+            params["sourceKinds"] = ["cli", "vscode", "exec", "appServer", "subAgentThreadSpawn"]
+            do {
+                return try await request(method: "thread/list", params: params)
+            } catch CodexAppServerError.rpc(let code, _) where code == -32602 {
+                params.removeValue(forKey: "sourceKinds")
+                let legacy: CodexThreadListResult = try await request(method: "thread/list", params: params)
+                acceptsSubagentSourceFilter = false
+                return legacy
+            }
+        }
+        return try await request(method: "thread/list", params: params)
     }
 
     /// Fetches a bounded history using the app-server's cursor pagination.

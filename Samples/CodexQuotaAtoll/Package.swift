@@ -24,5 +24,6 @@ let package = Package(
             ]
         ),
         .testTarget(name: "CodexQuotaCoreTests", dependencies: ["CodexQuotaCore"]),
+        .testTarget(name: "CodexDashboardUITests", dependencies: ["CodexQuotaAtoll", "CodexQuotaCore"]),
     ]
 )

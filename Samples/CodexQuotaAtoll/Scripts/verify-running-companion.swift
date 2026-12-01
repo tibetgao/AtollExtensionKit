@@ -5,7 +5,7 @@ import Darwin
 // Release-specific checks. These are SHA-256 hashes of the executable inside
 // each published asset, not hashes of its ZIP or DMG.
 let hostSHA = "ccb5ba64b86c612212f9cc7dda6c0c109c1e178a12a836dd9e3745dafb258baa"
-let rc2SHA = "b84c849c9e08bf8aa56cc30a1f1cc664641268bdc6b855ffaf7ccbf0c1e28f55"
+let rc3SHA = "e97a87d9439e966e333226fa1ac14c8fb0430af6c0b4a4699d3713060571123f"
 let pluginID = "com.tibetgao.CodexQuotaAtoll"
 let hostRequirement = #"anchor apple generic and certificate leaf[subject.OU] = "9Y64TRM77N" and identifier "com.Ebullioscopic.Atoll""#
 struct CheckError: Error { let message: String; init(_ message: String) { self.message = message } }
@@ -95,53 +95,85 @@ func identifyCompanion(expectedSHA: String) throws -> Int32 {
     return companion
 }
 
-// Decode only public identity, layout and receipt time for this bundle. HTML,
-// other bundles' descriptors, dashboard content and bridge credentials are skipped.
+// Project the matching extension receipt only. Never output arbitrary metadata or web content.
+struct Receipt: Equatable {
+    let receivedAt: Date
+    let companionVersion: String?
+
+    func checkVersion(_ expected: String) throws {
+        if let companionVersion {
+            try check(companionVersion == expected, "Host descriptor version differs from the expected companion release")
+        } else {
+            try check(["0.1.0-preview.1", "0.1.0-rc.1", "0.1.0-rc.2"].contains(expected),
+                      "Host descriptor is missing the expected companion version")
+        }
+    }
+}
+
 struct Row: Decodable {
     enum Keys: CodingKey { case bundleIdentifier, descriptor, receivedAt }
     struct Descriptor: Decodable {
         struct Tab: Decodable { let title, contentLayout: String?; let allowWebInteraction: Bool? }
+        struct Metadata: Decodable { let companionVersion: String? }
         let bundleIdentifier, id: String
         let tab: Tab?
+        let metadata: Metadata?
     }
-    let received: Date?
+    let receipt: Receipt?
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: Keys.self)
-        guard try fields.decode(String.self, forKey: .bundleIdentifier) == pluginID else { received = nil; return }
+        guard try fields.decode(String.self, forKey: .bundleIdentifier) == pluginID else { receipt = nil; return }
         let d = try fields.decode(Descriptor.self, forKey: .descriptor)
-        guard d.bundleIdentifier == pluginID, d.id == "codex-dashboard" else { received = nil; return }
+        guard d.bundleIdentifier == pluginID, d.id == "codex-dashboard" else { receipt = nil; return }
         try check(d.tab?.title == "Codex" && d.tab?.contentLayout == "contentOnly" && d.tab?.allowWebInteraction == true,
                   "The matching dashboard has unexpected layout or interaction settings")
-        received = try fields.decode(Date.self, forKey: .receivedAt)
+        receipt = Receipt(receivedAt: try fields.decode(Date.self, forKey: .receivedAt),
+                          companionVersion: d.metadata?.companionVersion)
     }
 }
-func receipt(_ data: Data) throws -> Date? {
-    let matches = try JSONDecoder().decode([Row].self, from: data).compactMap(\.received)
+
+func receipt(_ data: Data) throws -> Receipt? {
+    let matches = try JSONDecoder().decode([Row].self, from: data).compactMap(\.receipt)
     try check(matches.count <= 1, "Multiple matching descriptors")
     return matches.first
 }
-func persisted(_ url: URL) throws -> Date? {
+
+func persisted(_ url: URL) throws -> Receipt? {
     do { return try receipt(Data(contentsOf: url)) }
     catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
 }
-func fresh(old: Date?, disk: Date?, broadcast: Date?, start: Date) -> Bool {
-    guard let disk, disk != old, disk >= start, disk == broadcast else { return false }
-    return true
+
+func fresh(old: Receipt?, disk: Receipt?, broadcast: Receipt?, start: Date) -> Bool {
+    guard let disk else { return false }
+    return disk.receivedAt != old?.receivedAt && disk.receivedAt >= start && disk == broadcast
 }
+
 func selfTest() throws {
-    let d = #"[{"bundleIdentifier":"com.tibetgao.CodexQuotaAtoll","descriptor":{"id":"codex-dashboard","bundleIdentifier":"com.tibetgao.CodexQuotaAtoll","tab":{"title":"Codex","contentLayout":"contentOnly","allowWebInteraction":true,"webContent":{"html":"synthetic ignored content"}}},"receivedAt":25},{"bundleIdentifier":"test.other","descriptor":42}]"#
-    let t = try receipt(Data(d.utf8))
+    let legacy = #"[{"bundleIdentifier":"com.tibetgao.CodexQuotaAtoll","descriptor":{"id":"codex-dashboard","bundleIdentifier":"com.tibetgao.CodexQuotaAtoll","tab":{"title":"Codex","contentLayout":"contentOnly","allowWebInteraction":true,"webContent":{"html":"synthetic ignored content"}}},"receivedAt":25},{"bundleIdentifier":"test.other","descriptor":42}]"#
+    let version = "0.1.0-rc.3"
+    let metadata = #""metadata":{"companionVersion":"0.1.0-rc.3","other":{"ignored":true}},"tab":"#
+    let current = legacy.replacingOccurrences(of: #""tab":"#, with: metadata)
+    guard let old = try receipt(Data(legacy.utf8)), let new = try receipt(Data(current.utf8)) else {
+        throw CheckError("Missing synthetic receipt")
+    }
+    let time = Date(timeIntervalSinceReferenceDate: 25)
+    try check(old == Receipt(receivedAt: time, companionVersion: nil)
+              && new == Receipt(receivedAt: time, companionVersion: version), "Fixture projection failed")
+    try old.checkVersion("0.1.0-rc.2")
+    try new.checkVersion(version)
+    try check((try? old.checkVersion(version)) == nil && (try? new.checkVersion("0.1.0-rc.2")) == nil,
+              "Missing or mismatched version accepted")
     try check(try receipt(Data("[]".utf8)) == nil, "Empty fixture failed")
     do {
-        _ = try receipt(Data(d.replacingOccurrences(of: "contentOnly", with: "standard").utf8))
+        _ = try receipt(Data(current.replacingOccurrences(of: "contentOnly", with: "standard").utf8))
         throw CheckError("Invalid fixture accepted")
     } catch let e as CheckError where e.message == "The matching dashboard has unexpected layout or interaction settings" {}
-    let start = Date(timeIntervalSinceReferenceDate: 24)
-    try check(t == Date(timeIntervalSinceReferenceDate: 25), "Fixture projection failed")
-    try check(fresh(old: nil, disk: t, broadcast: t, start: start)
-              && !fresh(old: t, disk: t, broadcast: t, start: start)
-              && !fresh(old: nil, disk: t, broadcast: nil, start: start)
-              && !fresh(old: nil, disk: t, broadcast: t, start: start.addingTimeInterval(2)), "Freshness fixture failed")
+    let start = time.addingTimeInterval(-1)
+    try check(fresh(old: nil, disk: new, broadcast: new, start: start)
+              && !fresh(old: old, disk: new, broadcast: new, start: start)
+              && !fresh(old: nil, disk: new, broadcast: old, start: start)
+              && !fresh(old: nil, disk: new, broadcast: nil, start: start)
+              && !fresh(old: nil, disk: new, broadcast: new, start: time.addingTimeInterval(1)), "Freshness fixture failed")
     try emit(["selfTest": "passed"])
 }
 
@@ -150,7 +182,7 @@ func observe(_ seconds: Int?, version: String, sha: String) throws {
     let snapshot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/AtollExtensions/notch_experiences.json")
     let center = DistributedNotificationCenter.default()
-    var broadcast: Date?
+    var broadcast: Receipt?
     let started = Date()
     let token = center.addObserver(forName: .init("com.ebullioscopic.Atoll.extensions.notchExperienceSnapshot"),
                                    object: nil, queue: .main) { note in
@@ -164,13 +196,15 @@ func observe(_ seconds: Int?, version: String, sha: String) throws {
     iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     var summary: [String:Any] = ["hostPID":host, "hostExecutable":"Atoll.app/Contents/MacOS/Atoll", "hostVersion":"3.1.0",
                                   "descriptorPresent":baseline != nil, "observationStartUTC":iso.string(from: started)]
-    if let baseline { summary["receivedUTC"] = iso.string(from: baseline) }
-    func reportCompanion() throws {
+    if let baseline { summary["receivedUTC"] = iso.string(from: baseline.receivedAt) }
+    func reportCompanion(receipt: Receipt?) throws {
+        try receipt?.checkVersion(version)
         summary["companionPID"] = try identifyCompanion(expectedSHA: sha)
         summary["companionExecutable"] = "~/Library/Application Support/CodexQuotaAtoll/codex-quota-atoll"
         summary["companionVersion"] = version
         summary["companionSHA256"] = sha
-        if summary["descriptorPresent"] as? Bool == true {
+        if let receipt {
+            if let verifiedVersion = receipt.companionVersion { summary["descriptorCompanionVersion"] = verifiedVersion }
             summary["bundleID"] = pluginID
             summary["experienceID"] = "codex-dashboard"
             summary["tab"] = "Codex"
@@ -180,7 +214,7 @@ func observe(_ seconds: Int?, version: String, sha: String) throws {
         try emit(summary)
     }
     guard let seconds else {
-        try reportCompanion()
+        try reportCompanion(receipt: baseline)
         try check(baseline != nil, "The matching persisted descriptor was not found")
         return
     }
@@ -192,8 +226,8 @@ func observe(_ seconds: Int?, version: String, sha: String) throws {
             try check(try identifyHost() == host, "Host changed during observation")
             summary["descriptorPresent"] = true
             summary["newRegistrationObserved"] = true
-            summary["receivedUTC"] = iso.string(from: disk)
-            try reportCompanion()
+            summary["receivedUTC"] = iso.string(from: disk.receivedAt)
+            try reportCompanion(receipt: disk)
             return
         }
     }
@@ -202,7 +236,7 @@ func observe(_ seconds: Int?, version: String, sha: String) throws {
 
 do {
     var args = Array(CommandLine.arguments.dropFirst())
-    var version = "0.1.0-rc.2", sha = rc2SHA
+    var version = "0.1.0-rc.3", sha = rc3SHA
     if args.count >= 3 && args[args.count - 3] == "--expect-companion" {
         version = args[args.count - 2]
         sha = args[args.count - 1].lowercased()

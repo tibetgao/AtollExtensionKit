@@ -39,6 +39,47 @@ final class CodexAppServerClientTests: XCTestCase {
     done
     """#
 
+    func testNormalListExplicitlyRequestsInteractiveAndSpawnedThreads() async throws {
+        try install(servingScript.replacingOccurrences(
+            of: "*'thread'*) result='{\"data\":[]}'",
+            with: #"""
+            *'subAgentThreadSpawn'*) result='{"data":[{"id":"child","parentThreadId":"parent"}]}' ;;
+                        *'thread'*) result='{"data":[]}'
+            """#
+        ))
+        let client = client()
+        let threads = try await client.listThreadHistory()
+        XCTAssertEqual(threads.first?.parentThreadID, "parent")
+        XCTAssertEqual(threads.count, 1)
+        await client.stop()
+    }
+
+    func testLegacyListFallsBackOnlyAfterRejectedFilter() async throws {
+        let script = #"""
+        count=0
+        while IFS= read -r line; do
+            case "$line" in
+                *'"method":"initialized"'*) continue ;;
+            esac
+            id=$(printf '%s\n' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+                *'"method":"initialize"'*) response='"result":{}' ;;
+                *'sourceKinds'*) count=$((count + 1)); response='"error":{"code":-32602,"message":"unknown source kind"}' ;;
+                *'thread'*) response='"result":{"data":[{"id":"legacy-'$count'"}]}' ;;
+                *) exit 65 ;;
+            esac
+            printf '{"id":%s,%s}\n' "$id" "$response"
+        done
+        """#
+        try install(script)
+        let client = client()
+        let first = try await client.listThreads()
+        let second = try await client.listThreads()
+        XCTAssertEqual(first.data.first?.id, "legacy-1")
+        XCTAssertEqual(second.data.first?.id, "legacy-1")
+        await client.stop()
+    }
+
     func testMissingExplicitExecutableFailsWithoutFallingBack() async throws {
         let client = client()
         do {

@@ -2,37 +2,46 @@
 
 Use a Terminal in the same signed-in GUI account as Atoll. The probe requires Swift from Xcode or the Command Line Tools. It works with the unmodified Atoll 3.1.0 release and the arm64 background companion installed by this project's installer. It leaves the running applications, launch services, preferences, accessibility permissions and clipboard alone.
 
-From the project directory, run:
+Run the status check from the project directory. In the extracted installer ZIP, enter its `source` directory first.
 
 ```sh
 swift Scripts/verify-running-companion.swift status
 ```
 
-A successful status record identifies the two loopback listeners. For Atoll on port 9020, it checks the publisher certificate requirement on the bundle, the official release executable's SHA-256, and the signature validity of the running process. It then matches the running process's code directory hash to a slice of the verified release. To perform just those host checks, run `swift Scripts/verify-running-companion.swift host`. For the companion on port 9031, it matches the PID to the current user's named LaunchAgent, the executable to the installer's path, and its loaded image to the archived release binary. The default companion version is `0.1.0-rc.2`. The probe obtains the version from that trusted release fingerprint without launching another copy of the program.
+A successful status record identifies the two loopback listeners. For Atoll on port 9020, it checks the publisher certificate requirement on the bundle, the official release executable's SHA-256, and the signature validity of the running process. It then matches the running process's code directory hash to a slice of the verified release. To perform just those host checks, run `swift Scripts/verify-running-companion.swift host`. For the companion on port 9031, it matches the PID to the current user's named LaunchAgent, the executable to the installer's path, and its loaded image to the archived release binary. The default companion is `0.1.0-rc.3`. The script pins the SHA-256 of its packaged executable. It inspects the running process without launching another copy.
 
-The status record also identifies the persisted `com.tibetgao.CodexQuotaAtoll` / `codex-dashboard` tab, its `contentOnly` layout and its original receipt time. The probe decodes a small set of fields from the Atoll extension snapshot. It does not visit Codex session logs, credentials, dashboard caches or the local HTTP bridge. Its output omits web content, unrelated extensions and the user's home path.
+The status record identifies the persisted `com.tibetgao.CodexQuotaAtoll` / `codex-dashboard` tab, its `contentOnly` layout and its original receipt time. For rc.3 the probe requires `descriptor.metadata.companionVersion` to match the expected release. On success, `companionVersion` identifies the release associated with the verified binary and `descriptorCompanionVersion` identifies the version accepted by Atoll. An older receipt after an upgrade can fail this check until Atoll registers the upgraded companion.
 
-To observe a **new registration**, start this command while the official host is running, before the registration you expect:
+The probe reads a small projection of the Atoll extension snapshot. Its only descriptor metadata field is `companionVersion`. Output excludes web content, other metadata, unrelated extensions and the user’s home path. The probe works independently of Codex session logs, credentials, dashboard caches and the local HTTP bridge.
+
+To observe a **new registration**, start this command while the official host is running, before the registration you expect.
 
 ```sh
 swift Scripts/verify-running-companion.swift wait-new 90
 ```
 
-A success requires a notification carrying the verified host PID, a corresponding disk snapshot, and a new receipt time after the probe started. A normal refresh can retain the old receipt time. The probe reports a timeout in that case. It takes no action to force a new receipt. Distributed notification sender PID is a field reported by Atoll. This probe is designed for compatibility checks in a cooperative local session.
+A success requires a notification carrying the verified host PID and a new receipt time after observation began. The receipt time and companion version must agree with the host’s disk snapshot. A normal refresh can retain the old receipt time. The probe reports a timeout in that case. It takes no action to force a new receipt. Distributed notification sender PID is a field reported by Atoll. This probe is designed for compatibility checks in a cooperative local session.
 
-For a different companion release, verify the downloaded archive against the release's checksum, then obtain the SHA-256 of the executable **inside** that archive. Supply the source release version alongside the resulting hash. For example, for a release named `0.1.0-rc.3`:
+For the archived `0.1.0-rc.2` binary, use its published executable fingerprint explicitly.
+
+```sh
+swift Scripts/verify-running-companion.swift status --expect-companion 0.1.0-rc.2 b84c849c9e08bf8aa56cc30a1f1cc664641268bdc6b855ffaf7ccbf0c1e28f55
+```
+
+The same option works after `wait-new SECONDS`. The preview, rc.1 and rc.2 descriptors can omit a version. In that case the report identifies the executable release by its digest and omits `descriptorCompanionVersion`. The host receipt alone cannot establish the legacy publisher version.
+
+For a different build, verify the downloaded archive against its release checksum, then use the SHA-256 of the executable inside that archive. Here is an example from a source checkout with the verified ZIP in the current directory.
 
 ```sh
 version=0.1.0-rc.3
 name="CodexQuotaAtoll-${version}-macos-arm64"
-# Run after verifying the ZIP's checksum.
 digest=$(unzip -p "${name}.zip" "${name}/codex-quota-atoll" | shasum -a 256 | awk '{print $1}')
 swift Scripts/verify-running-companion.swift status --expect-companion "$version" "$digest"
 ```
 
-The same option works after `wait-new SECONDS`. The probe trusts the version and digest association supplied by the caller. For a source build, use a separately verified build fingerprint and record its provenance. The release host fingerprint remains pinned to the official 3.1.0 build.
+The probe trusts the caller’s association between the expected release and digest. For a source build, record the provenance of its separately verified fingerprint. The release host fingerprint remains pinned to the official 3.1.0 build.
 
-The offline self-test exercises metadata projection and fresh-receipt criteria using synthetic values:
+Run the offline self-test for synthetic legacy and rc.3 receipts, mismatched or missing versions, layout requirements and fresh-receipt checks.
 
 ```sh
 swift Scripts/verify-running-companion.swift --self-test

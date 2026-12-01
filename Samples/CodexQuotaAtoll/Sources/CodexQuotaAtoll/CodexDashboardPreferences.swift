@@ -57,6 +57,32 @@ final class CodexDashboardPreferences: @unchecked Sendable {
     init(persistent: Bool = true) {
         defaults = persistent ? UserDefaults(suiteName: "com.tibetgao.CodexQuotaAtoll") : nil
     }
+    private let lock = NSLock()
+    private var temporaryOptions: [CodexDisplayOption: Bool] = [:]
+
+    func isEnabled(_ option: CodexDisplayOption) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if let defaults {
+            return defaults.object(forKey: option.rawValue) as? Bool ?? option.defaultValue
+        }
+        return temporaryOptions[option] ?? option.defaultValue
+    }
+
+    func set(_ option: CodexDisplayOption, enabled: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let defaults {
+            defaults.set(enabled, forKey: option.rawValue)
+        } else {
+            temporaryOptions[option] = enabled
+        }
+    }
+
+    var displayOptions: [String: Bool] {
+        Dictionary(uniqueKeysWithValues: CodexDisplayOption.allCases.map { ($0.rawValue, isEnabled($0)) })
+    }
+
     private let accentKey = "dashboardAccentTheme"
     private let textSizeKey = "dashboardTextSize"
 
@@ -68,5 +94,23 @@ final class CodexDashboardPreferences: @unchecked Sendable {
     var textSize: CodexDashboardTextSize {
         get { CodexDashboardTextSize(rawValue: defaults?.string(forKey: textSizeKey) ?? "") ?? .large }
         set { defaults?.set(newValue.rawValue, forKey: textSizeKey) }
+    }
+}
+
+enum CodexDisplayOption: String, CaseIterable {
+    case collapsedUsage, menuBarUsage, showSpeed, expandWhenNeeded, errorSound
+
+    var defaultValue: Bool {
+        self == .showSpeed || self == .expandWhenNeeded
+    }
+
+    var label: String {
+        switch self {
+        case .collapsedUsage: return "Usage on the collapsed notch"
+        case .menuBarUsage: return "Usage in the menu bar"
+        case .showSpeed: return "Output speed (tok/s)"
+        case .expandWhenNeeded: return "Preview approvals and questions"
+        case .errorSound: return "Play a sound for failed turns"
+        }
     }
 }

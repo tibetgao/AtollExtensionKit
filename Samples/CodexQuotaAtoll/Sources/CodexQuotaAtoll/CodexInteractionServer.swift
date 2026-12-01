@@ -10,14 +10,18 @@ import Network
 final class CodexInteractionServer: @unchecked Sendable {
     static let port: NWEndpoint.Port = 9_031
 
-    let access = DashboardBridgeAccess(port: CodexInteractionServer.port.rawValue)
+    let access: DashboardBridgeAccess
+    private let listeningPort: NWEndpoint.Port
     private let allowsActions: Bool
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.tibetgao.CodexQuotaAtoll.navigation")
     private let preferences: CodexDashboardPreferences
     private var snapshot: CodexDashboardSnapshot?
 
-    init(preferences: CodexDashboardPreferences, allowsActions: Bool) {
+    init(preferences: CodexDashboardPreferences, allowsActions: Bool,
+         port: NWEndpoint.Port = CodexInteractionServer.port) {
+        self.listeningPort = port
+        self.access = DashboardBridgeAccess(port: port.rawValue)
         self.allowsActions = allowsActions
         self.preferences = preferences
     }
@@ -25,7 +29,7 @@ final class CodexInteractionServer: @unchecked Sendable {
     func start() async throws {
         guard listener == nil else { return }
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: Self.port)
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: listeningPort)
         let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] connection in
             self?.accept(connection)
@@ -88,7 +92,7 @@ final class CodexInteractionServer: @unchecked Sendable {
 
     private func handle(target: String) -> HTTPResponse? {
         guard let components = URLComponents(string: "http://127.0.0.1\(target)") else { return nil }
-        if !allowsActions && !["/dashboard", "/sessions"].contains(components.path) { return nil }
+        if !allowsActions && !["/dashboard", "/sessions", "/settings/display"].contains(components.path) { return nil }
         let destination: URL?
         switch components.path {
         case "/dashboard":
@@ -115,6 +119,13 @@ final class CodexInteractionServer: @unchecked Sendable {
                 }
             }
             return .noContent
+        case "/settings/display":
+            guard let name = components.queryItems?.first(where: { $0.name == "option" })?.value,
+                  let option = CodexDisplayOption(rawValue: name),
+                  let value = components.queryItems?.first(where: { $0.name == "value" })?.value,
+                  value == "true" || value == "false" else { return nil }
+            preferences.set(option, enabled: value == "true")
+            return jsonResponse(preferences.displayOptions)
         case "/settings/accent":
             let value = components.queryItems?.first(where: { $0.name == "value" })?.value ?? ""
             guard let theme = CodexAccentTheme(rawValue: value) else { return nil }
@@ -143,9 +154,7 @@ final class CodexInteractionServer: @unchecked Sendable {
         guard let snapshot else {
             return jsonResponse(["items": [], "total": 0])
         }
-        let threads = snapshot.threads.filter {
-            !snapshot.isActiveSession($0) && !snapshot.isRecentCompletion($0)
-        }
+        let threads = historyThreads(in: snapshot)
         let start = min(offset, threads.count)
         let end = min(start + limit, threads.count)
         let items = threads[start..<end].map {
@@ -158,6 +167,28 @@ final class CodexInteractionServer: @unchecked Sendable {
         return HTTPResponse(status: "200 OK", contentType: "application/json", body: body)
     }
 
+    private func historyThreads(in snapshot: CodexDashboardSnapshot) -> [CodexThreadSummary] {
+        let now = Date()
+        let completion = snapshot.threads.first { snapshot.isRecentCompletion($0, at: now) }?.id
+        let failure = snapshot.threads.first { snapshot.isRecentFailure($0, at: now) }?.id
+        return snapshot.threads.filter {
+            !snapshot.isActiveSession($0) && $0.id != completion && $0.id != failure
+        }
+    }
+
+    private func parentsFirst(_ threads: [CodexThreadSummary]) -> [CodexThreadSummary] {
+        let byID = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var visited = Set<String>()
+        var result: [CodexThreadSummary] = []
+        func append(_ thread: CodexThreadSummary) {
+            guard visited.insert(thread.id).inserted else { return }
+            if let parentID = thread.parentThreadID, let parent = byID[parentID] { append(parent) }
+            result.append(thread)
+        }
+        for thread in threads { append(thread) }
+        return result
+    }
+
     private func dashboardResponse() -> HTTPResponse {
         guard let snapshot else {
             return jsonResponse(["active": [], "threadCount": 0])
@@ -165,23 +196,23 @@ final class CodexInteractionServer: @unchecked Sendable {
         let activeThreads = snapshot.threads.filter { snapshot.isActiveSession($0) }
         let quotaObject: (CodexRateLimitWindow?) -> [String: Any]? = { window in
             guard let window else { return nil }
-            return [
-                "label": snapshot.quota.label(for: window),
-                "remaining": window.remainingPercent,
-                "resetsAt": window.resetsAt,
-            ]
+            var object: [String: Any] = ["label": snapshot.quota.label(for: window), "remaining": window.remainingPercent]
+            if let reset = window.resetsAt { object["resetsAt"] = reset }
+            return object
         }
         var quota: [String: Any] = [:]
-        if let primary = quotaObject(snapshot.quota.shortWindow) { quota["primary"] = primary }
-        if let secondary = quotaObject(snapshot.quota.weeklyWindow) { quota["secondary"] = secondary }
-        let active = activeThreads.map { threadObject($0, snapshot: snapshot, includeDetails: true) }
+        let visible = snapshot.visibleQuota()
+        if let primary = quotaObject(visible?.shortWindow) { quota["primary"] = primary }
+        if let secondary = quotaObject(visible?.weeklyWindow) { quota["secondary"] = secondary }
+        let active = parentsFirst(activeThreads).map { threadObject($0, snapshot: snapshot, includeDetails: true) }
         let completion = snapshot.threads.first(where: { snapshot.isRecentCompletion($0) })
             .map { threadObject($0, snapshot: snapshot, includeDetails: true) }
-        let historyCount = snapshot.threads.filter {
-            !snapshot.isActiveSession($0) && !snapshot.isRecentCompletion($0)
-        }.count
+        let historyCount = historyThreads(in: snapshot).count
         var object: [String: Any] = [
             "quota": quota,
+            "staleQuota": visible == nil && snapshot.refreshedAt != nil && snapshot.quota.headlineWindow != nil,
+            "display": preferences.displayOptions,
+            "navigationEnabled": allowsActions,
             "active": active,
             "threadCount": historyCount,
         ]
@@ -189,6 +220,9 @@ final class CodexInteractionServer: @unchecked Sendable {
             object["refreshedAt"] = Int64(refreshedAt.timeIntervalSince1970)
         }
         if let completion { object["completion"] = completion }
+        if let failed = snapshot.threads.first(where: { snapshot.isRecentFailure($0) }) {
+            object["failure"] = threadObject(failed, snapshot: snapshot, includeDetails: true)
+        }
         return jsonResponse(object)
     }
 
@@ -203,10 +237,18 @@ final class CodexInteractionServer: @unchecked Sendable {
             "state": snapshot.activity(for: thread).rawValue,
             "updatedAt": thread.updatedAt,
         ]
+        if let parent = thread.parentThreadID {
+            item["parentID"] = parent
+            item["parentTitle"] = snapshot.threads.first { $0.id == parent }?.displayName
+        }
+        item["source"] = thread.sourceLabel
+        item["role"] = thread.agentRole
+        item["model"] = thread.model
+        item["effort"] = thread.reasoningEffort
         guard includeDetails, let details = snapshot.details(for: thread) else { return item }
         if let model = details.model { item["model"] = model }
         if let effort = details.reasoningEffort { item["effort"] = effort }
-        if let speed = details.outputTokensPerSecond { item["speed"] = speed }
+        if preferences.isEnabled(.showSpeed), let speed = details.outputTokensPerSecond { item["speed"] = speed }
         if let thinking = details.latestThinking { item["thinking"] = thinking }
         if let message = details.latestMessage { item["message"] = message }
         if let started = details.turnStartedAt { item["startedAt"] = Int64(started.timeIntervalSince1970) }

@@ -2,15 +2,15 @@ import Foundation
 
 public struct CodexRateLimitWindow: Codable, Equatable, Sendable {
     public let usedPercent: Double
-    public let windowDurationMins: Int
-    public let resetsAt: Int64
+    public let windowDurationMins: Int?
+    public let resetsAt: Int64?
 
     public var remainingPercent: Double {
         min(100, max(0, 100 - usedPercent))
     }
 
-    public var resetDate: Date {
-        Date(timeIntervalSince1970: TimeInterval(resetsAt))
+    public var resetDate: Date? {
+        resetsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }
     }
 }
 
@@ -34,11 +34,11 @@ public struct CodexRateLimitsResult: Codable, Equatable, Sendable {
 }
 
 public struct CodexQuotaSnapshot: Codable, Equatable, Sendable {
-    public let shortWindow: CodexRateLimitWindow?
-    public let weeklyWindow: CodexRateLimitWindow?
+    public private(set) var shortWindow: CodexRateLimitWindow?
+    public private(set) var weeklyWindow: CodexRateLimitWindow?
     public let credits: CodexCredits?
     public let planType: String?
-    public let limitReached: Bool
+    public private(set) var limitReached: Bool
 
     fileprivate init() {
         shortWindow = nil
@@ -62,18 +62,29 @@ public struct CodexQuotaSnapshot: Codable, Equatable, Sendable {
     }
 
     public func label(for window: CodexRateLimitWindow) -> String {
-        switch window.windowDurationMins {
+        guard let minutes = window.windowDurationMins, minutes > 0 else { return "Quota" }
+        switch minutes {
         case 300: return "5h"
         case 10_080: return "Week"
         default:
-            if window.windowDurationMins.isMultiple(of: 1_440) {
-                return "\(window.windowDurationMins / 1_440)d"
+            if minutes.isMultiple(of: 1_440) {
+                return "\(minutes / 1_440)d"
             }
-            if window.windowDurationMins.isMultiple(of: 60) {
-                return "\(window.windowDurationMins / 60)h"
+            if minutes.isMultiple(of: 60) {
+                return "\(minutes / 60)h"
             }
-            return "\(window.windowDurationMins)m"
+            return "\(minutes)m"
         }
+    }
+
+    fileprivate func currentWindows(at now: Date) -> Self? {
+        var current = self
+        if let reset = shortWindow?.resetDate, reset <= now { current.shortWindow = nil }
+        if let reset = weeklyWindow?.resetDate, reset <= now { current.weeklyWindow = nil }
+        if current.shortWindow != shortWindow || current.weeklyWindow != weeklyWindow {
+            current.limitReached = limitReached && current.lowestRemainingPercent == 0
+        }
+        return current.headlineWindow == nil ? nil : current
     }
 
     public var lowestRemainingPercent: Double? {
@@ -98,12 +109,60 @@ public struct CodexThreadSummary: Codable, Equatable, Sendable {
     public let modelProvider: String
     public let createdAt: Int64
     public let updatedAt: Int64
+    public var parentThreadID: String? = nil
+    public var sourceLabel: String? = nil
+    public var agentNickname: String? = nil
+    public var agentRole: String? = nil
+    public var model: String? = nil
+    public var reasoningEffort: String? = nil
 
     public var displayName: String {
         let candidate = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let candidate, !candidate.isEmpty { return candidate }
+        if let nickname = agentNickname?.trimmingCharacters(in: .whitespacesAndNewlines), !nickname.isEmpty { return nickname }
         let preview = preview.trimmingCharacters(in: .whitespacesAndNewlines)
         return preview.isEmpty ? "Untitled task" : preview
+    }
+}
+
+// thread/list uses a tagged source value. Keep only fields displayed in the dashboard;
+// a forkedFromId describes a fork and does not make it a subagent.
+extension CodexThreadSummary {
+    private enum SourceKeys: String, CodingKey {
+        case source, parentThreadId, custom, subAgent, thread_spawn, parent_thread_id, agent_nickname, agent_role
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let wire = try decoder.container(keyedBy: SourceKeys.self)
+        let source = try? wire.nestedContainer(keyedBy: SourceKeys.self, forKey: .source)
+        let subagent = try? source?.nestedContainer(keyedBy: SourceKeys.self, forKey: .subAgent)
+        let spawn = try? subagent?.nestedContainer(keyedBy: SourceKeys.self, forKey: .thread_spawn)
+        self.init(
+            id: try c.decode(String.self, forKey: .id),
+            name: try c.decodeIfPresent(String.self, forKey: .name),
+            preview: try c.decodeIfPresent(String.self, forKey: .preview) ?? "",
+            cwd: try c.decodeIfPresent(String.self, forKey: .cwd) ?? "",
+            status: try c.decodeIfPresent(CodexThreadStatus.self, forKey: .status) ?? .notLoaded,
+            modelProvider: try c.decodeIfPresent(String.self, forKey: .modelProvider) ?? "",
+            createdAt: try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0,
+            updatedAt: try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
+        )
+        let directParent = try wire.decodeIfPresent(String.self, forKey: .parentThreadId)
+        let cachedParent = try c.decodeIfPresent(String.self, forKey: .parentThreadID)
+        parentThreadID = try directParent ?? cachedParent ?? spawn?.decodeIfPresent(String.self, forKey: .parent_thread_id)
+        if parentThreadID == id || parentThreadID == "" { parentThreadID = nil }
+        agentNickname = try c.decodeIfPresent(String.self, forKey: .agentNickname) ?? spawn?.decodeIfPresent(String.self, forKey: .agent_nickname)
+        agentRole = try c.decodeIfPresent(String.self, forKey: .agentRole) ?? spawn?.decodeIfPresent(String.self, forKey: .agent_role)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        reasoningEffort = try c.decodeIfPresent(String.self, forKey: .reasoningEffort)
+        if source?.contains(.subAgent) == true || parentThreadID != nil {
+            sourceLabel = "Subagent"
+        } else {
+            let simple = try? wire.decode(String.self, forKey: .source)
+            sourceLabel = try c.decodeIfPresent(String.self, forKey: .sourceLabel)
+                ?? simple ?? source?.decodeIfPresent(String.self, forKey: .custom)
+        }
     }
 }
 
@@ -210,6 +269,7 @@ public struct CodexSessionDetails: Codable, Equatable, Sendable {
     public let question: CodexQuestionPrompt?
     public let turnStartedAt: Date?
     public let turnCompletedAt: Date?
+    public let turnFailedAt: Date?
     public let durationMilliseconds: Int64?
 
     public init(
@@ -222,6 +282,7 @@ public struct CodexSessionDetails: Codable, Equatable, Sendable {
         question: CodexQuestionPrompt? = nil,
         turnStartedAt: Date? = nil,
         turnCompletedAt: Date? = nil,
+        turnFailedAt: Date? = nil,
         durationMilliseconds: Int64? = nil
     ) {
         self.model = model
@@ -233,6 +294,7 @@ public struct CodexSessionDetails: Codable, Equatable, Sendable {
         self.question = question
         self.turnStartedAt = turnStartedAt
         self.turnCompletedAt = turnCompletedAt
+        self.turnFailedAt = turnFailedAt
         self.durationMilliseconds = durationMilliseconds
     }
 }
@@ -240,11 +302,12 @@ public struct CodexSessionDetails: Codable, Equatable, Sendable {
 public struct CodexDashboardSnapshot: Codable, Equatable, Sendable {
     public let quota: CodexQuotaSnapshot
     public let threads: [CodexThreadSummary]
-    public let activities: [String: CodexTaskActivity]
+    public private(set) var activities: [String: CodexTaskActivity]
     /// Optional keeps disk caches created by older companion builds readable.
-    public let details: [String: CodexSessionDetails]?
+    public private(set) var details: [String: CodexSessionDetails]?
     /// Time of the most recent successful refresh, including a successful response with no windows.
     public let refreshedAt: Date?
+    public private(set) var consecutiveQuotaRefreshFailures: Int?
 
     public static let awaitingFirstRefresh = Self(
         quota: CodexQuotaSnapshot(), threads: [], activities: [:], refreshedAt: nil
@@ -264,14 +327,34 @@ public struct CodexDashboardSnapshot: Codable, Equatable, Sendable {
         self.refreshedAt = refreshedAt
     }
 
+    /// A snapshot can retain useful session history after its quota stops being reliable.
+    public func visibleQuota(at now: Date = Date()) -> CodexQuotaSnapshot? {
+        guard let refreshedAt, (consecutiveQuotaRefreshFailures ?? 0) < 2,
+              now.timeIntervalSince(refreshedAt) >= 0, now.timeIntervalSince(refreshedAt) < 600 else { return nil }
+        return quota.currentWindows(at: now)
+    }
+
+    public func markingQuotaRefreshFailed() -> Self {
+        var copy = self
+        copy.consecutiveQuotaRefreshFailures = min(1, max(0, consecutiveQuotaRefreshFailures ?? 0)) + 1
+        return copy
+    }
+
     public var latestThread: CodexThreadSummary? { threads.first }
     public var activity: CodexTaskActivity {
-        latestThread.flatMap { activities[$0.id] } ?? .idle
+        latestThread.map { activity(for: $0) } ?? .idle
     }
 
     public func activity(for thread: CodexThreadSummary, at now: Date = Date()) -> CodexTaskActivity {
         let activity = activities[thread.id] ?? .idle
-        if case .active = thread.status { return activity }
+        switch thread.status {
+        case .systemError: return .failed
+        case .active(let approval, let input):
+            if approval { return .waitingForApproval }
+            if input { return .waitingForInput }
+            return activity == .idle ? .running : activity
+        default: break
+        }
 
         // A detached app-server reports desktop tasks as `notLoaded`, so the
         // rollout is the primary activity source. Incomplete rollouts can end
@@ -319,15 +402,31 @@ public struct CodexDashboardSnapshot: Codable, Equatable, Sendable {
         return age >= 0 && age < interval
     }
 
+    public func isRecentFailure(
+        _ thread: CodexThreadSummary,
+        within interval: TimeInterval = 120,
+        at now: Date = Date()
+    ) -> Bool {
+        guard activity(for: thread, at: now) == .failed else { return false }
+        let failedAt = details(for: thread)?.turnFailedAt ?? Date(timeIntervalSince1970: Double(thread.updatedAt))
+        let age = now.timeIntervalSince(failedAt)
+        return age >= 0 && age < interval
+    }
+
     public func updatingActivities(_ values: [String: CodexTaskActivity]) -> Self {
-        .init(quota: quota, threads: threads, activities: values, details: details, refreshedAt: refreshedAt)
+        var copy = self
+        copy.activities = values
+        return copy
     }
 
     public func updatingMonitoring(
         activities: [String: CodexTaskActivity],
         details: [String: CodexSessionDetails]
     ) -> Self {
-        .init(quota: quota, threads: threads, activities: activities, details: details, refreshedAt: refreshedAt)
+        var copy = self
+        copy.activities = activities
+        copy.details = details
+        return copy
     }
 }
 
@@ -366,9 +465,7 @@ public enum LocalCodexActivityMonitor {
             return .running
         case .systemError:
             return .failed
-        case .idle:
-            return .idle
-        case .notLoaded, .unknown:
+        case .idle, .notLoaded, .unknown:
             break
         }
 
@@ -392,33 +489,35 @@ public enum LocalCodexActivityMonitor {
 
         guard let rolloutURL,
               let handle = try? FileHandle(forReadingFrom: rolloutURL) else {
-            return Observation(activity: state, details: CodexSessionDetails())
+            return Observation(activity: state, details: CodexSessionDetails(model: thread.model, reasoningEffort: thread.reasoningEffort))
         }
         defer { try? handle.close() }
         let end = (try? handle.seekToEnd()) ?? 0
         // Recent activity changes are always near the tail. A bounded read keeps
         // a very long-running Codex task from causing periodic UI stalls.
         try? handle.seek(toOffset: end > 3_000_000 ? end - 3_000_000 : 0)
-        guard let data = try? handle.readToEnd(),
-              let text = String(data: data, encoding: .utf8) else {
-            return Observation(activity: state, details: CodexSessionDetails())
+        guard let data = try? handle.readToEnd() else {
+            return Observation(activity: state, details: CodexSessionDetails(model: thread.model, reasoningEffort: thread.reasoningEffort))
         }
 
-        var model: String?
-        var effort: String?
+        let text = String(decoding: data, as: UTF8.self)
+        var model = thread.model
+        var effort = thread.reasoningEffort
         var latestThinking: String?
         var latestMessage: String?
         var plan: [CodexPlanStep] = []
         var question: CodexQuestionPrompt?
         var turnStartedAt: Date?
         var turnCompletedAt: Date?
+        var turnFailedAt: Date?
+        var terminalOutcome: CodexTaskActivity?
+        var turnID: String?
         var durationMilliseconds: Int64?
         var outputAtStart: Int64?
         var latestOutput: Int64?
         var previousTokenDate: Date?
         var previousTokenOutput: Int64?
         var latestTokenRate: Double?
-        var latestEventDate: Date?
         let iso = ISO8601DateFormatter()
         let fractionalISO = ISO8601DateFormatter()
         fractionalISO.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -437,7 +536,6 @@ public enum LocalCodexActivityMonitor {
                   let object = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let topType = object["type"] as? String else { continue }
             let eventDate = parsedDate(object["timestamp"])
-            if let eventDate { latestEventDate = eventDate }
 
             if topType == "turn_context", let payload = object["payload"] as? [String: Any] {
                 model = payload["model"] as? String ?? model
@@ -470,8 +568,17 @@ public enum LocalCodexActivityMonitor {
             guard topType == "event_msg",
                   let payload = object["payload"] as? [String: Any],
                   let type = payload["type"] as? String else { continue }
+            let eventTurn = payload["turn_id"] as? String
+            let startsTurn = type == "task_started" || type == "turn_started"
+            if !startsTurn, let turnID, let eventTurn, eventTurn != turnID { continue }
             switch type {
-            case "task_started":
+            case "task_started", "turn_started":
+                turnID = eventTurn
+                terminalOutcome = nil
+                turnFailedAt = nil
+                previousTokenDate = nil
+                previousTokenOutput = nil
+                latestTokenRate = nil
                 state = .preparing
                 turnStartedAt = parsedDate(payload["started_at"]) ?? eventDate
                 turnCompletedAt = nil
@@ -493,12 +600,26 @@ public enum LocalCodexActivityMonitor {
                 state = .waitingForInput
                 question = questionPrompt(from: payload)
             case "stream_error": state = .reconnecting
-            case "error": state = .failed
-            case "turn_aborted": state = .cancelled
-            case "task_complete":
-                state = .completed
+            case "error":
+                if (payload["will_retry"] as? Bool) == true { state = .reconnecting; break }
+                state = .failed
+                terminalOutcome = .failed
+                turnFailedAt = eventDate
+            case "turn_aborted":
+                state = .cancelled
+                terminalOutcome = .cancelled
+                turnFailedAt = nil
+                turnCompletedAt = nil
+            case "task_complete", "turn_complete":
+                let endedAt = parsedDate(payload["completed_at"]) ?? eventDate
+                if payload["error"] is [String: Any] {
+                    terminalOutcome = .failed
+                }
+                state = terminalOutcome ?? .completed
+                terminalOutcome = state
+                if state == .failed { turnFailedAt = turnFailedAt ?? endedAt }
+                turnCompletedAt = state == .completed ? endedAt : nil
                 latestMessage = cleaned(payload["last_agent_message"] as? String) ?? latestMessage
-                turnCompletedAt = parsedDate(payload["completed_at"]) ?? eventDate
                 durationMilliseconds = numericInt64(payload["duration_ms"])
             case "token_count":
                 if let info = payload["info"] as? [String: Any],
@@ -514,6 +635,10 @@ public enum LocalCodexActivityMonitor {
                             if rate < 1_000 { latestTokenRate = rate }
                         }
                     }
+                    if let previous = previousTokenOutput, output < previous {
+                        latestTokenRate = nil
+                        outputAtStart = nil
+                    }
                     latestOutput = output
                     previousTokenOutput = output
                     previousTokenDate = eventDate
@@ -528,25 +653,40 @@ public enum LocalCodexActivityMonitor {
             }
         }
 
-        let elapsed: TimeInterval? = {
-            guard let start = turnStartedAt else { return nil }
-            return (turnCompletedAt ?? latestEventDate ?? Date()).timeIntervalSince(start)
-        }()
+        if let terminalOutcome { state = terminalOutcome }
+        switch thread.status {
+        case .systemError:
+            state = .failed
+            turnCompletedAt = nil
+        case .active(let approval, let input):
+            if approval { state = .waitingForApproval }
+            else if input { state = .waitingForInput }
+            else if terminalOutcome != nil { state = .running }
+            if terminalOutcome != nil {
+                turnCompletedAt = nil
+                turnFailedAt = nil
+                latestTokenRate = nil
+                outputAtStart = nil
+            }
+        default: break
+        }
         let turnAverageSpeed: Double? = {
-            guard let latestOutput, let elapsed, elapsed > 0 else { return nil }
-            let delta = max(0, latestOutput - (outputAtStart ?? latestOutput))
-            return delta > 0 ? Double(delta) / elapsed : nil
+            guard let start = turnStartedAt, let sampleTime = previousTokenDate,
+                  let baseline = outputAtStart, let latestOutput, latestOutput > baseline else { return nil }
+            let elapsed = sampleTime.timeIntervalSince(start)
+            return elapsed > 0 ? Double(latestOutput - baseline) / elapsed : nil
         }()
         let details = CodexSessionDetails(
             model: model,
             reasoningEffort: effort,
-            outputTokensPerSecond: latestTokenRate ?? turnAverageSpeed,
+            outputTokensPerSecond: turnStartedAt == nil ? nil : (latestTokenRate ?? turnAverageSpeed),
             latestThinking: latestThinking,
             latestMessage: latestMessage,
             plan: plan,
             question: question,
             turnStartedAt: turnStartedAt,
             turnCompletedAt: turnCompletedAt,
+            turnFailedAt: turnFailedAt,
             durationMilliseconds: durationMilliseconds
         )
         return Observation(activity: state, details: details)

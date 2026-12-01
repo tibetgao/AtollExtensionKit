@@ -1,3 +1,12 @@
+# 0.1.0-rc.3
+
+- Show remaining Codex quota in the collapsed notch or the macOS menu bar. Enable either display independently in the Codex tab. At 20% remaining or lower, the indicators select the tightest window.
+- Hide expired quota windows and withhold readings after repeated refresh failures or ten minutes without a successful refresh. Existing session history stays readable.
+- Show parent and child tasks, model, reasoning level and estimated per-turn output speed when Codex supplies enough data. Older app-servers can fall back to their supported thread list. History remains compatible with earlier dashboard caches.
+- Distinguish failed, cancelled and completed turns. Choose whether to preview approval and question alerts and whether new failures play a sound. Submit approval decisions in the originating Codex session. Terminal and SSH approval synchronization described in Vibe Island v1.0.57 belongs to Vibe Island. [Official changelog](https://vibeisland.app/changelog/)
+- Try `--fixture showcase` for task relationships and outcomes or `--fixture populated --fixture-option collapsedUsage` for the compact quota display. Fixture display switches last for the foreground run. The normal installer retains the existing extension ID, background service and preferences.
+- The external tab now includes its companion version in Atoll’s registration metadata. The read-only probe compares that version with the verified running executable. [Running companion check](RUNNING-COMPANION-CHECK.md)
+
 # 0.1.0-rc.2
 
 The installed rc.1 companion could crash when the Codex app-server closed its output while its process was still running. The client now handles that close as a transport failure, waits to read the exit status until the process has exited, and can start a fresh connection on the next request. If an explicitly configured Codex executable cannot run, the client reports the error to the caller.

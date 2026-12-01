@@ -176,7 +176,7 @@ final class CodexQuotaSnapshotTests: XCTestCase {
         XCTAssertEqual(observation.activity, .waitingForInput)
         XCTAssertEqual(observation.details.model, "gpt-5.6-sol")
         XCTAssertEqual(observation.details.reasoningEffort, "high")
-        XCTAssertEqual(try XCTUnwrap(observation.details.outputTokensPerSecond), 10, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(observation.details.outputTokensPerSecond), 12.5, accuracy: 0.001)
         XCTAssertEqual(observation.details.plan.map(\.text), ["Inspect", "Verify"])
         XCTAssertEqual(observation.details.question?.question, "Choose?")
         XCTAssertEqual(observation.details.question?.options.map(\.label), ["A", "B"])
