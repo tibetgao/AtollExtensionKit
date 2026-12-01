@@ -1,0 +1,13 @@
+{
+  "pins" : [
+    {
+      "identity" : "atollextensionkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Ebullioscopic/AtollExtensionKit.git",
+      "state" : {
+        "revision" : "23d843ef1b715bb0c2b6debca8399ab9cee306d3"
+      }
+    }
+  ],
+  "version" : 2
+}

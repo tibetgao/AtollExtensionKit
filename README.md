@@ -411,7 +411,7 @@ AtollClient.shared.onWidgetDismiss = { widgetID in
 
 ## Sample Apps
 
-This repository ships with the same harness we use to verify Sneak Peek copy, download/icon-trailing demos, and badge sizing tweaks. Both projects live under [`Samples`](Samples):
+The projects under [`Samples`](Samples) show how to use the SDK with a running Atoll host.
 
 1. **AtollXcodeSample** (Swift Package CLI)
     - Path: `Samples/AtollXcodeSample`
@@ -422,6 +422,10 @@ This repository ships with the same harness we use to verify Sneak Peek copy, do
     - Path: `Samples/AtollXcodeSampleApp`
     - Open `AtollXcodeSampleApp.xcodeproj`, build, and run.
     - The window contains buttons for validating Sneak Peek descriptors, pinging the shared client, and tailing log output. Replace the descriptor inside `Sources/App/ContentView.swift` with your own trailing content (download progress bar, icon-trailing layout, etc.) to reproduce the same scenarios we use when testing Sneak Peek colors/bars.
+
+3. [**Codex Dashboard for Atoll**](Samples/CodexQuotaAtoll) (Swift Package CLI)
+    - Shows Codex quota windows and local task activity in an interactive notch tab.
+    - With Atoll 3.1.0 running, use `swift run --package-path Samples/CodexQuotaAtoll codex-quota-atoll --fixture populated` to try the dashboard with synthetic data.
 
 Use these samples as blueprints: duplicate them to experiment with authorization, inline HUD overrides, or badge sizing before adopting the code in production.
 
