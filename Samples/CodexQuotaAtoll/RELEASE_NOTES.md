@@ -1,3 +1,11 @@
+# 0.1.0-rc.2
+
+The installed rc.1 companion could crash when the Codex app-server closed its output while its process was still running. The client now handles that close as a transport failure, waits to read the exit status until the process has exited, and can start a fresh connection on the next request. If an explicitly configured Codex executable cannot run, the client reports the error to the caller.
+
+If the first live refresh fails and there is no local cache, the background service still publishes its tab. It shows QUOTA UNAVAILABLE and WAITING FOR SYNC until a refresh succeeds. The service keeps retrying on its normal interval and saves the first successful response. With an existing cache, the last successful timestamp and dashboard stay available. A foreground `--once` run with no data still reports the error and exits.
+
+Regression tests use local synthetic processes for early exit, a closed output stream followed by reconnection, and an unavailable explicit executable. The extension identity, SDK revision, host requirements and installation method carry forward from rc.1.
+
 # 0.1.0-rc.1
 
 Standalone release candidate derived from the local dashboard and the public 0.1.0-preview.1. The package pins the official AtollExtensionKit revision used by Atoll 3.1.0. The original extension identity, selector icon, expandable history, per-user service and preference keys carry forward.

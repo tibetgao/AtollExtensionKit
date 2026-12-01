@@ -1,8 +1,10 @@
+import Darwin
 import Foundation
 
 public enum CodexAppServerError: LocalizedError {
     case notRunning
     case serverExited(Int32)
+    case outputClosed
     case invalidMessage
     case rpc(code: Int?, message: String)
 
@@ -12,6 +14,8 @@ public enum CodexAppServerError: LocalizedError {
             return "codex app-server is not running"
         case .serverExited(let status):
             return "codex app-server exited with status \(status)"
+        case .outputClosed:
+            return "codex app-server closed its output"
         case .invalidMessage:
             return "codex app-server returned an invalid JSON-RPC message"
         case .rpc(let code, let message):
@@ -39,7 +43,7 @@ public actor CodexAppServerClient {
 
     deinit {
         readerTask?.cancel()
-        process?.terminate()
+        if process?.isRunning == true { process?.terminate() }
     }
 
     public func start() async throws {
@@ -60,6 +64,11 @@ public actor CodexAppServerClient {
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
         process.standardError = FileHandle.standardError
+        // A child can exit between isRunning and a write. Report EPIPE on this
+        // descriptor without changing signal handling for the whole companion.
+        guard fcntl(stdinPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
         try process.run()
 
         self.process = process
@@ -78,23 +87,27 @@ public actor CodexAppServerClient {
                 }
             }
 
-            await self?.readerFailed(CodexAppServerError.serverExited(
-                process?.terminationStatus ?? -1
-            ))
+            if let process { await self?.outputEnded(for: process) }
         }
 
         struct InitializeResult: Decodable {}
-        let _: InitializeResult = try await request(
-            method: "initialize",
-            params: [
-                "clientInfo": [
-                    "name": "codex_quota_atoll",
-                    "title": "Codex Quota for Atoll",
-                    "version": "0.1.0",
-                ],
-            ]
-        )
-        try sendNotification(method: "initialized")
+        do {
+            let _: InitializeResult = try await request(
+                method: "initialize",
+                params: [
+                    "clientInfo": [
+                        "name": "codex_quota_atoll",
+                        "title": "Codex Quota for Atoll",
+                        "version": "0.1.0",
+                    ],
+                ]
+            )
+            guard self.process === process else { throw CodexAppServerError.notRunning }
+            try sendNotification(method: "initialized")
+        } catch {
+            if self.process === process { closeSession(with: error) }
+            throw error
+        }
     }
 
     public func readRateLimits() async throws -> CodexRateLimitsResult {
@@ -155,6 +168,10 @@ public actor CodexAppServerClient {
     }
 
     public func stop() {
+        closeSession(with: CodexAppServerError.notRunning)
+    }
+
+    private func closeSession(with error: Error) {
         readerTask?.cancel()
         readerTask = nil
         input?.closeFile()
@@ -163,7 +180,7 @@ public actor CodexAppServerClient {
             process?.terminate()
         }
         process = nil
-        failPending(with: CodexAppServerError.notRunning)
+        failPending(with: error)
     }
 
     private func request<Result: Decodable>(
@@ -222,8 +239,12 @@ public actor CodexAppServerClient {
         continuation.resume(returning: resultData)
     }
 
-    private func readerFailed(_ error: Error) {
-        failPending(with: error)
+    private func outputEnded(for source: Process) {
+        guard process === source else { return }
+        // EOF can precede termination or come from a child that stays alive.
+        // Foundation raises an Objective-C exception for terminationStatus until exit.
+        let error: CodexAppServerError = source.isRunning ? .outputClosed : .serverExited(source.terminationStatus)
+        closeSession(with: error)
     }
 
     private func failPending(with error: Error) {
@@ -240,11 +261,10 @@ public actor CodexAppServerClient {
 
     private static func findCodexExecutable(in environment: [String: String]) -> URL? {
         let fileManager = FileManager.default
-        var candidates: [String] = []
-
         if let override = environment["CODEX_EXECUTABLE"], !override.isEmpty {
-            candidates.append(override)
+            return URL(fileURLWithPath: override)
         }
+        var candidates: [String] = []
         if let path = environment["PATH"] {
             candidates.append(contentsOf: path.split(separator: ":").map {
                 URL(fileURLWithPath: String($0)).appendingPathComponent("codex").path

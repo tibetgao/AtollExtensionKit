@@ -7,7 +7,7 @@ import Foundation
 struct CodexQuotaAtollApp {
     static func main() async {
         let arguments = Array(CommandLine.arguments.dropFirst())
-        if arguments == ["--version"] { print("0.1.0-rc.1"); return }
+        if arguments == ["--version"] { print("0.1.0-rc.2"); return }
         if arguments == ["--help"] { print(Options.usage); return }
         let options: Options
         do { options = try Options(arguments: arguments) }
@@ -104,6 +104,15 @@ struct CodexQuotaAtollApp {
                             try? await presenter.show(degraded)
                         } else if options.once {
                             throw error
+                        } else {
+                            // Present the tab while leaving the last successful snapshot and cache empty.
+                            let unavailable = CodexDashboardSnapshot.awaitingFirstRefresh
+                            interactionServer.update(snapshot: unavailable)
+                            do {
+                                try await withTimeout(seconds: 15) { try await presenter.show(unavailable) }
+                            } catch {
+                                FileHandle.standardError.write(Data("Unable to publish the unavailable dashboard: \(error.localizedDescription)\n".utf8))
+                            }
                         }
                     }
                 }

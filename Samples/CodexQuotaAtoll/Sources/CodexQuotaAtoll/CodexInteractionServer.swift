@@ -184,8 +184,10 @@ final class CodexInteractionServer: @unchecked Sendable {
             "quota": quota,
             "active": active,
             "threadCount": historyCount,
-            "refreshedAt": Int64(snapshot.refreshedAt.timeIntervalSince1970),
         ]
+        if let refreshedAt = snapshot.refreshedAt {
+            object["refreshedAt"] = Int64(refreshedAt.timeIntervalSince1970)
+        }
         if let completion { object["completion"] = completion }
         return jsonResponse(object)
     }

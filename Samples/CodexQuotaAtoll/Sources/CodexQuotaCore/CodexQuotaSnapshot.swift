@@ -40,6 +40,14 @@ public struct CodexQuotaSnapshot: Codable, Equatable, Sendable {
     public let planType: String?
     public let limitReached: Bool
 
+    fileprivate init() {
+        shortWindow = nil
+        weeklyWindow = nil
+        credits = nil
+        planType = nil
+        limitReached = false
+    }
+
     public init(result: CodexRateLimitsResult) {
         shortWindow = result.rateLimits.primary
         weeklyWindow = result.rateLimits.secondary
@@ -235,14 +243,19 @@ public struct CodexDashboardSnapshot: Codable, Equatable, Sendable {
     public let activities: [String: CodexTaskActivity]
     /// Optional keeps disk caches created by older companion builds readable.
     public let details: [String: CodexSessionDetails]?
-    public let refreshedAt: Date
+    /// Time of the most recent successful refresh, including a successful response with no windows.
+    public let refreshedAt: Date?
+
+    public static let awaitingFirstRefresh = Self(
+        quota: CodexQuotaSnapshot(), threads: [], activities: [:], refreshedAt: nil
+    )
 
     public init(
         quota: CodexQuotaSnapshot,
         threads: [CodexThreadSummary],
         activities: [String: CodexTaskActivity],
         details: [String: CodexSessionDetails]? = nil,
-        refreshedAt: Date = Date()
+        refreshedAt: Date? = Date()
     ) {
         self.quota = quota
         self.threads = threads

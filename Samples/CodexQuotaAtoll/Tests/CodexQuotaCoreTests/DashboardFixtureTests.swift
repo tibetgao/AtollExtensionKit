@@ -15,6 +15,22 @@ final class DashboardFixtureTests: XCTestCase {
         XCTAssertEqual(Set(populated.threads.map(\.id)).count, 15)
     }
 
+    func testFirstRefreshFailureHasNoFreshnessAndCannotReplaceSavedData() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = CodexDashboardCache(fileURL: directory.appendingPathComponent("snapshot.json"))
+        let unavailable = CodexDashboardSnapshot.awaitingFirstRefresh
+        XCTAssertNil(unavailable.refreshedAt)
+        XCTAssertNil(unavailable.quota.headlineWindow)
+        XCTAssertTrue(unavailable.threads.isEmpty)
+        try cache.save(unavailable)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.fileURL.path))
+        let successful = try DashboardFixture.empty.snapshot()
+        try cache.save(successful)
+        try cache.save(unavailable)
+        XCTAssertEqual(cache.load(), successful)
+    }
+
     func testBridgeRequiresCurrentCapabilityAndLoopbackAuthority() throws {
         let access = DashboardBridgeAccess(port: 9031)
         let other = DashboardBridgeAccess(port: 9031)

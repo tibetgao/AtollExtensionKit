@@ -9,11 +9,14 @@ public struct CodexDashboardCache: Sendable {
     }
 
     public func load() -> CodexDashboardSnapshot? {
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
-        return try? JSONDecoder().decode(CodexDashboardSnapshot.self, from: data)
+        guard let data = try? Data(contentsOf: fileURL),
+              let snapshot = try? JSONDecoder().decode(CodexDashboardSnapshot.self, from: data),
+              snapshot.refreshedAt != nil else { return nil }
+        return snapshot
     }
 
     public func save(_ snapshot: CodexDashboardSnapshot) throws {
+        guard snapshot.refreshedAt != nil else { return }
         try FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
