@@ -8,9 +8,11 @@ Run the status check from the project directory. In the extracted installer ZIP,
 swift Scripts/verify-running-companion.swift status
 ```
 
-A successful status record identifies the two loopback listeners. For Atoll on port 9020, it checks the publisher certificate requirement on the bundle, the official release executable's SHA-256, and the signature validity of the running process. It then matches the running process's code directory hash to a slice of the verified release. To perform just those host checks, run `swift Scripts/verify-running-companion.swift host`. For the companion on port 9031, it matches the PID to the current user's named LaunchAgent, the executable to the installer's path, and its loaded image to the archived release binary. The default companion is `0.1.0-rc.3`. The script pins the SHA-256 of its packaged executable. It inspects the running process without launching another copy.
+A successful status record identifies the two loopback listeners. For Atoll on port 9020, it checks the publisher certificate requirement on the bundle, the official release executable's SHA-256, and the signature validity of the running process. It then matches the running process's code directory hash to a slice of the verified release. To perform just those host checks, run `swift Scripts/verify-running-companion.swift host`. For the companion on port 9031, it matches the PID to the current user's named LaunchAgent, the executable to the installer's path, and its loaded image to the archived release binary. The default companion is `0.1.0-rc.4`. The script pins the SHA-256 of its packaged executable. It inspects the running process without launching another copy.
 
-The status record identifies the persisted `com.tibetgao.CodexQuotaAtoll` / `codex-dashboard` tab, its `contentOnly` layout and its original receipt time. For rc.3 the probe requires `descriptor.metadata.companionVersion` to match the expected release. On success, `companionVersion` identifies the release associated with the verified binary and `descriptorCompanionVersion` identifies the version accepted by Atoll. An older receipt after an upgrade can fail this check until Atoll registers the upgraded companion.
+The status record identifies the persisted `com.tibetgao.CodexQuotaAtoll` / `codex-dashboard` tab, its `contentOnly` layout and its original receipt time. Starting with rc.3, the probe requires `descriptor.metadata.companionVersion` to match the expected release. On success, `companionVersion` identifies the release associated with the verified binary and `descriptorCompanionVersion` identifies the version accepted by Atoll. An older receipt after an upgrade can fail this check until Atoll registers the upgraded companion.
+
+Stock Atoll 3.1.0 rejects the oversized rc.3 dashboard before it can issue a new registration receipt. Install rc.4 to verify the new dashboard on that host. A previous rc.2 receipt can survive that failed registration.
 
 The probe reads a small projection of the Atoll extension snapshot. Its only descriptor metadata field is `companionVersion`. Output excludes web content, other metadata, unrelated extensions and the user’s home path. The probe works independently of Codex session logs, credentials, dashboard caches and the local HTTP bridge.
 
@@ -33,7 +35,7 @@ The same option works after `wait-new SECONDS`. The preview, rc.1 and rc.2 descr
 For a different build, verify the downloaded archive against its release checksum, then use the SHA-256 of the executable inside that archive. Here is an example from a source checkout with the verified ZIP in the current directory.
 
 ```sh
-version=0.1.0-rc.3
+version=0.1.0-rc.4
 name="CodexQuotaAtoll-${version}-macos-arm64"
 digest=$(unzip -p "${name}.zip" "${name}/codex-quota-atoll" | shasum -a 256 | awk '{print $1}')
 swift Scripts/verify-running-companion.swift status --expect-companion "$version" "$digest"
@@ -41,7 +43,7 @@ swift Scripts/verify-running-companion.swift status --expect-companion "$version
 
 The probe trusts the caller’s association between the expected release and digest. For a source build, record the provenance of its separately verified fingerprint. The release host fingerprint remains pinned to the official 3.1.0 build.
 
-Run the offline self-test for synthetic legacy and rc.3 receipts, mismatched or missing versions, layout requirements and fresh-receipt checks.
+Run the offline self-test for synthetic legacy and rc.4 receipts, mismatched or missing versions, layout requirements and fresh-receipt checks.
 
 ```sh
 swift Scripts/verify-running-companion.swift --self-test

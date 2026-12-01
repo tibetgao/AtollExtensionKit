@@ -5,7 +5,7 @@ import Darwin
 // Release-specific checks. These are SHA-256 hashes of the executable inside
 // each published asset, not hashes of its ZIP or DMG.
 let hostSHA = "ccb5ba64b86c612212f9cc7dda6c0c109c1e178a12a836dd9e3745dafb258baa"
-let rc3SHA = "e97a87d9439e966e333226fa1ac14c8fb0430af6c0b4a4699d3713060571123f"
+let rc4SHA = "e48cb0c86bce5a985a4973c74ffe514fcbeae5097f8ba01df02005cde70b5c70"
 let pluginID = "com.tibetgao.CodexQuotaAtoll"
 let hostRequirement = #"anchor apple generic and certificate leaf[subject.OU] = "9Y64TRM77N" and identifier "com.Ebullioscopic.Atoll""#
 struct CheckError: Error { let message: String; init(_ message: String) { self.message = message } }
@@ -150,8 +150,8 @@ func fresh(old: Receipt?, disk: Receipt?, broadcast: Receipt?, start: Date) -> B
 
 func selfTest() throws {
     let legacy = #"[{"bundleIdentifier":"com.tibetgao.CodexQuotaAtoll","descriptor":{"id":"codex-dashboard","bundleIdentifier":"com.tibetgao.CodexQuotaAtoll","tab":{"title":"Codex","contentLayout":"contentOnly","allowWebInteraction":true,"webContent":{"html":"synthetic ignored content"}}},"receivedAt":25},{"bundleIdentifier":"test.other","descriptor":42}]"#
-    let version = "0.1.0-rc.3"
-    let metadata = #""metadata":{"companionVersion":"0.1.0-rc.3","other":{"ignored":true}},"tab":"#
+    let version = "0.1.0-rc.4"
+    let metadata = #""metadata":{"companionVersion":"0.1.0-rc.4","other":{"ignored":true}},"tab":"#
     let current = legacy.replacingOccurrences(of: #""tab":"#, with: metadata)
     guard let old = try receipt(Data(legacy.utf8)), let new = try receipt(Data(current.utf8)) else {
         throw CheckError("Missing synthetic receipt")
@@ -236,7 +236,7 @@ func observe(_ seconds: Int?, version: String, sha: String) throws {
 
 do {
     var args = Array(CommandLine.arguments.dropFirst())
-    var version = "0.1.0-rc.3", sha = rc3SHA
+    var version = "0.1.0-rc.4", sha = rc4SHA
     if args.count >= 3 && args[args.count - 3] == "--expect-companion" {
         version = args[args.count - 2]
         sha = args[args.count - 1].lowercased()

@@ -92,9 +92,11 @@ final class CodexInteractionServer: @unchecked Sendable {
 
     private func handle(target: String) -> HTTPResponse? {
         guard let components = URLComponents(string: "http://127.0.0.1\(target)") else { return nil }
-        if !allowsActions && !["/dashboard", "/sessions", "/settings/display"].contains(components.path) { return nil }
+        if !allowsActions && !["/dashboard", "/dashboard.css", "/sessions", "/settings/display"].contains(components.path) { return nil }
         let destination: URL?
         switch components.path {
+        case "/dashboard.css":
+            return HTTPResponse(status: "200 OK", contentType: "text/css", body: Self.stylesheet)
         case "/dashboard":
             return dashboardResponse()
         case "/sessions":

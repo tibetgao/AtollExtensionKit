@@ -1,4 +1,12 @@
+# 0.1.0-rc.4
+
+Fixes dashboard registration on stock Atoll 3.1.0. With default display settings, rc.3 generated 22,984 bytes of inline HTML. The pinned SDK accepts up to 20,000 UTF-8 bytes, so the host rejected the tab with RPC error `-32004` and the message `Missing mandatory fields`. The same measurement for rc.2 was 18,832 bytes. The limit applies to the HTML string inside the descriptor. [SDK HTML validation](https://github.com/Ebullioscopic/AtollExtensionKit/blob/23d843ef1b715bb0c2b6debca8399ab9cee306d3/Sources/AtollExtensionKit/Models/AtollLockScreenWidgetDescriptor.swift#L494-L496) · [Atoll 3.1.0 descriptor validation](https://github.com/Ebullioscopic/Atoll/blob/v3.1.0/DynamicIsland/managers/Extensions/ExtensionDescriptorValidator.swift#L52-L54)
+
+The dashboard uses a smaller registration descriptor and loads its static assets through the companion’s existing loopback bridge. Install rc.4 with the regular per-user installer to obtain the quota displays, session cards and alerts introduced in rc.3. The read-only probe checks for an rc.4 executable and a matching version in the host receipt. [Running companion check](RUNNING-COMPANION-CHECK.md)
+
 # 0.1.0-rc.3
+
+This candidate exceeded the HTML limit in the official host and could not register its dashboard. Use rc.4 to access the following changes.
 
 - Show remaining Codex quota in the collapsed notch or the macOS menu bar. Enable either display independently in the Codex tab. At 20% remaining or lower, the indicators select the tightest window.
 - Hide expired quota windows and withhold readings after repeated refresh failures or ten minutes without a successful refresh. Existing session history stays readable.

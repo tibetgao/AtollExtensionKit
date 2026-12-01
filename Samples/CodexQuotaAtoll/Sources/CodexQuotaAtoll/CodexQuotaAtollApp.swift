@@ -5,7 +5,7 @@ import Foundation
 @main
 @MainActor
 struct CodexQuotaAtollApp {
-    static let releaseVersion = "0.1.0-rc.3"
+    static let releaseVersion = "0.1.0-rc.4"
 
     static func main() async {
         let arguments = Array(CommandLine.arguments.dropFirst())

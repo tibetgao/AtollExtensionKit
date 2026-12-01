@@ -7,6 +7,33 @@ import CodexQuotaCore
 
 @MainActor
 final class CodexDashboardUITests: XCTestCase {
+    func testStockSDKAcceptsEveryFixtureDescriptor() throws {
+        let preferences = CodexDashboardPreferences(persistent: false)
+        let presenter = AtollQuotaPresenter(
+            preferences: preferences, bridgeCredentials: CodexDashboardBridgeCredentials(), bridgePort: 55_321
+        )
+        for enabled in [false, true] {
+            for option in CodexDisplayOption.allCases { preferences.set(option, enabled: enabled) }
+            for fixture in [DashboardFixture.empty, .populated, .showcase] {
+                let descriptor = presenter.makeDescriptor(try fixture.snapshot())
+                // The host validates the descriptor after decoding the RPC payload.
+                let data = try JSONEncoder().encode(descriptor)
+                let decoded = try JSONDecoder().decode(type(of: descriptor), from: data)
+                let tab = try XCTUnwrap(decoded.tab)
+                let content = try XCTUnwrap(tab.webContent)
+                XCTAssertLessThanOrEqual(content.html.utf8.count, 20_000, fixture.rawValue)
+                XCTAssertTrue(decoded.isValid, fixture.rawValue)
+                XCTAssertEqual(decoded.id, "codex-dashboard")
+                XCTAssertEqual(decoded.bundleIdentifier, "com.tibetgao.CodexQuotaAtoll")
+                XCTAssertEqual(tab.title, "Codex")
+                XCTAssertEqual(tab.contentLayout, .contentOnly)
+                XCTAssertTrue(tab.allowWebInteraction)
+                XCTAssertTrue(content.allowLocalhostRequests)
+                XCTAssertFalse(content.allowRemoteRequests)
+            }
+        }
+    }
+
     func testShowcaseCardsAndDisplaySettings() async throws {
         let page = try await DashboardPage.open(.showcase)
         defer { page.close() }
@@ -125,17 +152,21 @@ private final class DashboardPage {
                 continue
             }
             server.update(snapshot: snapshot)
-            return DashboardPage(preferences: preferences, server: server, port: number)
+            let presenter = AtollQuotaPresenter(
+                preferences: preferences, bridgeCredentials: server.access.credentials, bridgePort: number
+            )
+            guard let content = presenter.makeDescriptor(snapshot).tab?.webContent else {
+                server.stop()
+                throw CocoaError(.coderValueNotFound)
+            }
+            return DashboardPage(preferences: preferences, server: server, html: content.html)
         }
         throw NWError.posix(.EADDRINUSE)
     }
 
-    private init(preferences: CodexDashboardPreferences, server: CodexInteractionServer, port: UInt16) {
+    private init(preferences: CodexDashboardPreferences, server: CodexInteractionServer, html: String) {
         self.preferences = preferences
         self.server = server
-        let presenter = AtollQuotaPresenter(
-            preferences: preferences, bridgeCredentials: server.access.credentials, bridgePort: port
-        )
         _ = NSApplication.shared
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -147,7 +178,7 @@ private final class DashboardPage {
         window.contentView = web
         window.setFrameOrigin(frame.origin)
         window.orderBack(nil)
-        web.loadHTMLString(presenter.dashboardHTML(), baseURL: nil)
+        web.loadHTMLString(html, baseURL: nil)
     }
 
     @discardableResult

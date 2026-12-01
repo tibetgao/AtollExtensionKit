@@ -1,6 +1,6 @@
 # Codex Dashboard for Atoll
 
-This independent macOS companion publishes a **Codex** tab to Atoll. Release candidate `0.1.0-rc.3` shows remaining quota, active tasks, recent failures and session history. Expand a history row to see its preview and exact local time. Select the quota strip to open the account usage page.
+This independent macOS companion publishes a **Codex** tab to Atoll. Release candidate `0.1.0-rc.4` shows remaining quota, active tasks, recent failures and session history. Expand a history row to see its preview and exact local time. Select the quota strip to open the account usage page.
 
 ## Requirements
 
@@ -21,6 +21,8 @@ Open Atoll and approve the `com.tibetgao.CodexQuotaAtoll` extension. Select its 
 Check the installed host, LaunchAgent and version recorded by Atoll from the same GUI account. [Running companion check](RUNNING-COMPANION-CHECK.md)
 
 Run the matching uninstall script from the extracted archive or `Scripts/` to stop the service and move the LaunchAgent plist to Trash. The binary, cached dashboard and preferences remain available for a subsequent install.
+
+Upgrading from rc.3 also fixes a missing tab on stock Atoll 3.1.0. That candidate’s embedded dashboard exceeded the host’s 20,000-byte HTML limit. Run the rc.4 installer, then check for a receipt with `descriptorCompanionVersion` equal to `0.1.0-rc.4`. [Running companion check](RUNNING-COMPANION-CHECK.md)
 
 ## Display and task controls
 
