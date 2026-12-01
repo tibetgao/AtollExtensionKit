@@ -1,3 +1,7 @@
+# Superseded by 0.1.0-rc.2
+
+Use [0.1.0-rc.2](https://github.com/tibetgao/AtollExtensionKit/tree/fab5d7a2875bf60a7cd4a4d9989700bfb9def2b2/Distributions/CodexQuotaAtoll) for Atoll 3.1.0. It fixes an rc.1 crash when the Codex app-server closes its output and supports the first launch with unavailable quota.
+
 # Codex Dashboard for Atoll 0.1.0-rc.1
 
 This Apple Silicon build adds an external Codex tab to Atoll. The installer and matching source are in the macOS ZIP. The source ZIP also supports an Intel build with the Swift toolchain.
