@@ -23,8 +23,8 @@ mkdir -p "$release/source" "$release/source/vendor"
 /usr/bin/codesign --verify "$release/codex-quota-atoll"
 [[ "$(/usr/bin/lipo -archs "$release/codex-quota-atoll")" == "arm64" ]]
 [[ "$("$release/codex-quota-atoll" --version)" == "$version" ]]
-cp Scripts/{install,uninstall}-background-companion.sh README.md RELEASE_NOTES.md LICENSE "$release/"
-cp -R Package.swift Package.resolved Sources Scripts Tests README.md RELEASE_NOTES.md LICENSE "$release/source/"
+cp Scripts/{install,uninstall}-background-companion.sh README.md RELEASE_NOTES.md RUNNING-COMPANION-CHECK.md LICENSE "$release/"
+cp -R Package.swift Package.resolved Sources Scripts Tests README.md RELEASE_NOTES.md RUNNING-COMPANION-CHECK.md LICENSE "$release/source/"
 sdk_checkout=".build/checkouts/AtollExtensionKit"
 sdk_pin=$(/usr/bin/plutil -extract pins.0.state.revision raw Package.resolved)
 [[ "$(git -C "$sdk_checkout" rev-parse HEAD)" == "$sdk_pin" ]]

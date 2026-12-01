@@ -18,6 +18,8 @@ From a source checkout, run `zsh Scripts/install-background-companion.sh`. The i
 
 Open Atoll and approve the `com.tibetgao.CodexQuotaAtoll` extension. Select its **Codex** tab in the notch selector. The tab ID is `codex-dashboard`. The local WebSocket connection uses port 9020; the interactive view uses port 9031. Run one companion at a time per Mac. A successful launchd bootstrap verifies job registration. Check that the tab itself can load and display both windows when your account provides them.
 
+To verify the installed host, LaunchAgent and extension registration from the same GUI account, see the [running companion check](RUNNING-COMPANION-CHECK.md).
+
 Run the matching uninstall script from the extracted archive or `Scripts/` to stop the service and move the LaunchAgent plist to Trash. The binary, cached dashboard and preferences remain available for a subsequent install.
 
 ## Try synthetic data
